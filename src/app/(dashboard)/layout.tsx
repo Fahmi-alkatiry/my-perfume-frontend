@@ -258,20 +258,20 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   // Tampilkan loading kosong sampai cek role selesai
   if (isCheckingAuth) {
     return (
-      <div className="flex h-screen w-full items-center justify-center bg-background"></div>
+      <div className="flex h-dvh w-full items-center justify-center bg-background"></div>
     );
   }
 
   return (
     <div
       className={`
-        grid h-screen w-full overflow-hidden transition-all
+        grid h-dvh w-full overflow-hidden transition-all
         ${isCollapsed ? "md:grid-cols-[56px_1fr]" : "md:grid-cols-[240px_1fr]"}
       `}
     >
       {/* 1. SIDEBAR (Desktop) */}
       <div className="hidden border-r bg-background md:block">
-        <div className="flex h-full max-h-screen flex-col">
+        <div className="flex h-full max-h-dvh flex-col">
           <div className="flex h-14 items-center border-b px-4">
             <Link
               href={currentUser?.role === "ADMIN" ? "/dashboard" : "/pos"}
@@ -317,7 +317,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       </div>
 
       {/* 2. KONTEN UTAMA (Header Mobile & Main) */}
-      <div className="flex flex-col h-screen overflow-hidden">
+      <div className="flex flex-col h-dvh overflow-hidden">
         <header className="flex h-14 shrink-0 items-center gap-4 border-b bg-background px-4">
           <Sheet>
             <SheetTrigger asChild>

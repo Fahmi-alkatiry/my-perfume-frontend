@@ -831,7 +831,7 @@ export default function PosPage() {
 
       {/* MOBILE */}
       <div className="h-full md:hidden flex flex-col">
-        <div className="flex-1 min-h-0 flex flex-col">
+        <div className="flex-1 min-h-0 flex flex-col pb-12">
           <ProductListView
             products={filteredProducts}
             isLoading={isLoadingProducts}
@@ -846,10 +846,10 @@ export default function PosPage() {
           <SheetTrigger asChild>
             <button
               type="button"
-              className="shrink-0 w-full bg-neutral-950 text-white px-4 py-3.5 flex items-center justify-between shadow-[0_-4px_16px_rgba(0,0,0,0.12)] active:bg-neutral-900 transition-colors"
+              className="fixed bottom-0 inset-x-0 z-40 w-full bg-neutral-950 text-white px-4 py-3 flex items-center justify-between shadow-[0_-4px_16px_rgba(0,0,0,0.16)] active:bg-neutral-900 transition-colors"
             >
-              <div className="flex items-center gap-2.5 text-sm font-semibold">
-                <ShoppingCart className="h-5 w-5" />
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <ShoppingCart className="h-4 w-4" />
                 <span>{totalCartItemsQty} Item(s)</span>
               </div>
               <div className="flex items-center gap-2 text-sm font-bold">
