@@ -26,11 +26,26 @@ import {
   Edit2,
 } from "lucide-react";
 
+const PHONE_REGEX = /^628\d{7,12}$/;
+
+const normalizePhone = (value: string) => {
+  let cleaned = value.replace(/\D/g, "");
+  if (cleaned.startsWith("08")) {
+    cleaned = "628" + cleaned.slice(2);
+  } else if (cleaned.startsWith("0")) {
+    cleaned = "62" + cleaned.slice(1);
+  } else if (cleaned.startsWith("8")) {
+    cleaned = "62" + cleaned;
+  }
+  return cleaned;
+};
+
 function RegisterForm() {
   const searchParams = useSearchParams();
   const [phone, setPhone] = useState("");
   const [name, setName] = useState("");
   const [isPhoneLocked, setIsPhoneLocked] = useState(false);
+  const [errors, setErrors] = useState<{ phone?: string; name?: string }>({});
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
@@ -38,23 +53,73 @@ function RegisterForm() {
     const rawPhone = searchParams.get("phone");
     // Deteksi apakah nomor valid (bukan LID internal WhatsApp 15 digit berawalan 250...)
     if (rawPhone && !(rawPhone.length >= 15 && rawPhone.startsWith("250"))) {
-      setPhone(rawPhone);
-      setIsPhoneLocked(true);
+      const normalized = normalizePhone(rawPhone);
+      setPhone(normalized);
+      setIsPhoneLocked(PHONE_REGEX.test(normalized));
     } else {
       setIsPhoneLocked(false);
     }
   }, [searchParams]);
 
+  const handlePhoneChange = (value: string) => {
+    const normalized = normalizePhone(value);
+    setPhone(normalized);
+    if (errors.phone) {
+      setErrors((prev) => ({
+        ...prev,
+        phone:
+          normalized && !PHONE_REGEX.test(normalized)
+            ? "Nomor WhatsApp harus diawali 628 dan terdiri dari 10–15 digit."
+            : undefined,
+      }));
+    }
+  };
+
+  const handleNameChange = (value: string) => {
+    setName(value);
+    if (errors.name) {
+      setErrors((prev) => ({
+        ...prev,
+        name:
+          value.trim().length < 3 ? "Nama minimal 3 karakter." : undefined,
+      }));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!phone.trim()) {
-      toast.error("Nomor WhatsApp wajib diisi.");
+
+    const normalizedPhone = normalizePhone(phone);
+    const trimmedName = name.trim();
+    const newErrors: { phone?: string; name?: string } = {};
+
+    if (!normalizedPhone) {
+      newErrors.phone = "Nomor WhatsApp wajib diisi.";
+    } else if (!PHONE_REGEX.test(normalizedPhone)) {
+      newErrors.phone =
+        "Nomor WhatsApp tidak valid. Gunakan format 08... atau 628... (10–15 digit).";
+    }
+
+    if (trimmedName.length < 3) {
+      newErrors.name = "Nama minimal 3 karakter.";
+    }
+
+    if (newErrors.phone || newErrors.name) {
+      setErrors(newErrors);
+      setPhone(normalizedPhone);
+      toast.error(newErrors.phone || newErrors.name);
       return;
     }
 
+    setErrors({});
+    setPhone(normalizedPhone);
     setIsLoading(true);
     try {
-      await axios.post("/customers", { name, phoneNumber: phone });
+      await axios.post("/customers", {
+        name: trimmedName,
+        phoneNumber: normalizedPhone,
+      });
+      setName(trimmedName);
       toast.success("Selamat! Kamu resmi jadi member My Perfume.");
       setIsSuccess(true);
     } catch (error: any) {
@@ -145,15 +210,19 @@ function RegisterForm() {
                 <div className="relative">
                   <Input
                     id="phone"
+                    type="tel"
+                    inputMode="numeric"
                     required
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => handlePhoneChange(e.target.value)}
                     readOnly={isPhoneLocked}
-                    placeholder="Contoh: 081234567890 atau 628..."
+                    placeholder="Contoh: 081234567890 (otomatis jadi 628...)"
                     className={`h-12 pl-4 text-base ${
                       isPhoneLocked
                         ? "bg-slate-50/70 border-slate-200 text-slate-600 font-mono cursor-not-allowed italic"
-                        : "border-slate-200 focus:border-rose-300 focus:ring-rose-200"
+                        : errors.phone
+                          ? "border-red-400 focus:border-red-500 focus:ring-red-200"
+                          : "border-slate-200 focus:border-rose-300 focus:ring-rose-200"
                     }`}
                   />
                   {isPhoneLocked && (
@@ -162,9 +231,15 @@ function RegisterForm() {
                     </div>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-400 ml-1 italic">
-                  *Nomor ini akan digunakan untuk menyimpan poin Kakak saat transaksi di kasir.
-                </p>
+                {errors.phone ? (
+                  <p className="text-xs text-red-500 ml-1 font-medium">
+                    {errors.phone}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-400 ml-1 italic">
+                    *Awalan 08 otomatis diubah ke 628. Digunakan untuk menyimpan poin Kakak.
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -177,11 +252,21 @@ function RegisterForm() {
                 <Input
                   id="name"
                   required
-                  placeholder="Contoh: Rehan, Aditya, Arya"
+                  minLength={3}
+                  placeholder="Contoh: Rehan, Aditya, Arya (min. 3 huruf)"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="h-12 border-slate-200 focus:border-rose-300 focus:ring-rose-200 transition-all rounded-lg text-lg"
+                  onChange={(e) => handleNameChange(e.target.value)}
+                  className={`h-12 transition-all rounded-lg text-lg ${
+                    errors.name
+                      ? "border-red-400 focus:border-red-500 focus:ring-red-200"
+                      : "border-slate-200 focus:border-rose-300 focus:ring-rose-200"
+                  }`}
                 />
+                {errors.name && (
+                  <p className="text-xs text-red-500 ml-1 font-medium">
+                    {errors.name}
+                  </p>
+                )}
               </div>
             </CardContent>
 
@@ -189,7 +274,7 @@ function RegisterForm() {
               <Button
                 type="submit"
                 className="w-full h-12 text-lg font-semibold bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 shadow-lg shadow-rose-200 transition-all active:scale-[0.98] rounded-xl gap-2"
-                disabled={isLoading || !name || !phone}
+                disabled={isLoading || !name.trim() || !phone.trim()}
               >
                 {isLoading ? (
                   <Loader2 className="h-5 w-5 animate-spin" />

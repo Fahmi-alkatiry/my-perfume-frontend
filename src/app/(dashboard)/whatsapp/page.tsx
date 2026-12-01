@@ -59,6 +59,7 @@ interface WhatsAppStatus {
     id: string;
     name?: string;
   } | null;
+  lastError?: string | null;
 }
 
 export default function WhatsAppConnectionPage() {
@@ -407,7 +408,8 @@ export default function WhatsAppConnectionPage() {
                 <p className="text-muted-foreground text-sm max-w-sm mt-1">
                   {waData.status === "connecting"
                     ? "Sistem sedang menginisialisasi soket Baileys. Tunggu beberapa detik hingga QR Code siap."
-                    : "Sesi WhatsApp belum aktif. Klik tombol di bawah untuk membuat sesi dan memunculkan QR Code."}
+                    : waData.lastError ||
+                      "Sesi WhatsApp belum aktif. Klik tombol di bawah untuk membuat sesi dan memunculkan QR Code."}
                 </p>
               </div>
 

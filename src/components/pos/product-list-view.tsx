@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useEffect, useState } from "react"; // <-- 1. Import useRef & useEffect
-import { Search, Loader2, ScanBarcode } from "lucide-react"; // Tambah ikon Scan
+import { Search, Loader2, ScanBarcode, Clock } from "lucide-react"; // Tambah ikon Scan & Clock
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,6 +24,8 @@ interface ProductListViewProps {
   onSearchChange: (value: string) => void;
 
   onAddToCart: (product: Product) => void;
+  heldOrdersCount?: number;
+  onOpenHeldOrdersModal?: () => void;
 }
 
 export function ProductListView({
@@ -32,6 +34,8 @@ export function ProductListView({
   searchTerm,
   onSearchChange,
   onAddToCart,
+  heldOrdersCount = 0,
+  onOpenHeldOrdersModal,
 }: ProductListViewProps) {
   const [showScanner, setShowScanner] = useState(false);
 
@@ -99,17 +103,31 @@ export function ProductListView({
     onClose={() => setShowScanner(false)}
   />
 )}
-      <div className="p-4 pb-0 flex justify-between items-center">
+      <div className="p-4 pb-0 flex justify-between items-center gap-2">
         <h2 className="text-2xl font-bold mb-4">Daftar Produk</h2>
-        {/* Tombol kecil untuk re-focus jika kasir tidak sengaja klik luar */}
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={() => setShowScanner(true)}
-          title="Scan Kamera"
-        >
-          <ScanBarcode className="h-5 w-5" />
-        </Button>
+        <div className="flex items-center gap-2 mb-4">
+          {heldOrdersCount > 0 && onOpenHeldOrdersModal && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onOpenHeldOrdersModal}
+              className="md:hidden gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100"
+              title="Pesanan Ditahan"
+            >
+              <Clock className="h-4 w-4" />
+              <span>Ditahan ({heldOrdersCount})</span>
+            </Button>
+          )}
+          {/* Tombol kecil untuk re-focus jika kasir tidak sengaja klik luar */}
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => setShowScanner(true)}
+            title="Scan Kamera"
+          >
+            <ScanBarcode className="h-5 w-5" />
+          </Button>
+        </div>
       </div>
 
       <div className="px-4 mb-4 relative">

@@ -29,12 +29,19 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ShoppingCart, Loader2, LogOut } from "lucide-react";
+import { ShoppingCart, Loader2, LogOut, ChevronUp } from "lucide-react";
 import { useNFC } from "@/hooks/useNFC";
 
 import { ProductListView } from "@/components/pos/product-list-view";
 import { CartView } from "@/components/pos/cart-view";
 import { PaymentModal } from "@/components/pos/payment-modal";
+import { MemberPromoModal } from "@/components/pos/member-promo-modal";
+import type { Customer } from "@/components/pos/customer-combobox";
+import {
+  HeldOrder,
+  HoldOrderDialog,
+  HeldOrdersModal,
+} from "@/components/pos/held-orders-modal";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
 // --- Tipe Data ---
 export interface Product {
@@ -49,16 +56,13 @@ export interface Product {
 export interface CartItem extends Product {
   quantity: number;
 }
-export interface Customer {
-  id: number;
-  name: string;
-  phoneNumber: string;
-  points: number;
-}
+export type { Customer };
 interface PaymentMethod {
   id: number;
   name: string;
 }
+
+const HELD_ORDERS_STORAGE_KEY = "myPerfumeHeldOrders";
 
 const API_URL_PRODUCTS = "/products";
 const API_URL_CUSTOMERS = "/customers"; // <-- API Customer
@@ -122,6 +126,25 @@ export default function PosPage() {
   const [isAddingCustomer, setIsAddingCustomer] = useState(false);
   // ----------------------------------
 
+  // --- STATE TAHAN PESANAN (LocalStorage) ---
+  const [heldOrders, setHeldOrders] = useState<HeldOrder[]>([]);
+  const [hasLoadedHeldOrders, setHasLoadedHeldOrders] = useState(false);
+  const [isHoldDialogOpen, setIsHoldDialogOpen] = useState(false);
+  const [isHeldOrdersModalOpen, setIsHeldOrdersModalOpen] = useState(false);
+  const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
+  // ------------------------------------------
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F3") {
+        e.preventDefault();
+        setIsMemberModalOpen(true);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   // NFC
   const { isScanning, scan, stopScan } = useNFC();
 
@@ -167,6 +190,33 @@ export default function PosPage() {
       }
     }
   }, [selectedCustomer]);
+
+  // Load & Sync Daftar Pesanan Ditahan dari LocalStorage
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const savedHeldOrders = localStorage.getItem(HELD_ORDERS_STORAGE_KEY);
+      if (savedHeldOrders) {
+        const parsed = JSON.parse(savedHeldOrders);
+        if (Array.isArray(parsed)) {
+          setHeldOrders(parsed);
+        }
+      }
+    } catch {
+      setHeldOrders([]);
+    } finally {
+      setHasLoadedHeldOrders(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !hasLoadedHeldOrders) return;
+    try {
+      localStorage.setItem(HELD_ORDERS_STORAGE_KEY, JSON.stringify(heldOrders));
+    } catch {
+      toast.error("Gagal menyimpan pesanan ditahan ke penyimpanan browser.");
+    }
+  }, [heldOrders, hasLoadedHeldOrders]);
 
   // Initial Fetch
   const fetchProducts = async () => {
@@ -447,7 +497,244 @@ export default function PosPage() {
     // window.open(`${baseUrl}?phone=${phone}&text=${encodeURIComponent(msg)}`, "_blank");
   };
 
-  const handleCheckout = async (cashPaid: number, change: number) => {
+  const resetActiveOrder = () => {
+    setCart([]);
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("myPerfumeCart");
+    }
+    setSelectedCustomer(null);
+    setUsePoints(false);
+    setAppliedVoucher(null);
+    setVoucherCode("");
+    setCashPaid("");
+  };
+
+  const buildHeldOrderSnapshot = (customLabel?: string): HeldOrder => {
+    const timeText = new Date().toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const resolvedLabel =
+      customLabel?.trim() ||
+      selectedCustomer?.name ||
+      `Pesanan ${timeText}`;
+
+    return {
+      id: `hold-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: resolvedLabel,
+      createdAt: new Date().toISOString(),
+      cart: cart.map((item) => ({ ...item })),
+      customer: selectedCustomer,
+      usePoints,
+      voucherCode,
+      appliedVoucher,
+      selectedMethodId,
+    };
+  };
+
+  const handleConfirmHoldOrder = (customLabel: string) => {
+    if (cart.length === 0) {
+      toast.error("Keranjang masih kosong.");
+      return;
+    }
+
+    const newHeldOrder = buildHeldOrderSnapshot(customLabel);
+    setHeldOrders((prev) => [newHeldOrder, ...prev]);
+    resetActiveOrder();
+    setIsHoldDialogOpen(false);
+    setIsSheetOpen(false);
+    toast.success(`Pesanan "${newHeldOrder.label}" berhasil ditahan.`);
+  };
+
+  const handleResumeHeldOrder = (
+    order: HeldOrder,
+    holdActiveFirst: boolean,
+  ) => {
+    // Sinkronkan stok terbaru jika daftar produk sudah termuat
+    const stockWarnings: string[] = [];
+    const validatedCart: CartItem[] = [];
+
+    for (const item of order.cart) {
+      const latestProd = products.find((p) => p.id === item.id);
+      if (!latestProd && products.length > 0) {
+        stockWarnings.push(`${item.name} (produk tidak ditemukan)`);
+        continue;
+      }
+
+      const targetProd = latestProd || item;
+      if (targetProd.stock <= 0) {
+        stockWarnings.push(`${targetProd.name} (stok habis)`);
+        continue;
+      }
+
+      const adjustedQty = Math.min(item.quantity, targetProd.stock);
+      if (adjustedQty < item.quantity) {
+        stockWarnings.push(
+          `${targetProd.name} (disesuaikan ke ${adjustedQty}x karena sisa stok ${targetProd.stock})`,
+        );
+      }
+
+      validatedCart.push({
+        ...targetProd,
+        quantity: adjustedQty,
+      });
+    }
+
+    setHeldOrders((prev) => {
+      const remaining = prev.filter((item) => item.id !== order.id);
+      if (holdActiveFirst && cart.length > 0) {
+        return [buildHeldOrderSnapshot(), ...remaining];
+      }
+      return remaining;
+    });
+
+    setCart(validatedCart);
+    setSelectedCustomer(order.customer);
+    setAppliedVoucher(order.appliedVoucher);
+    setVoucherCode(order.voucherCode || "");
+    setUsePoints(order.usePoints);
+
+    if (
+      order.selectedMethodId &&
+      paymentMethods.some((m) => m.id === order.selectedMethodId)
+    ) {
+      setSelectedMethodId(order.selectedMethodId);
+    }
+
+    setIsHeldOrdersModalOpen(false);
+    toast.success(`Pesanan "${order.label}" dilanjutkan ke keranjang.`);
+    if (stockWarnings.length > 0) {
+      toast.warning(`Perhatian stok: ${stockWarnings.join(", ")}`);
+    }
+  };
+
+  const handleDeleteHeldOrder = (orderId: string) => {
+    setHeldOrders((prev) => prev.filter((o) => o.id !== orderId));
+    toast.info("Pesanan ditahan dihapus.");
+  };
+
+  const handleClearAllHeldOrders = () => {
+    setHeldOrders([]);
+    toast.info("Semua pesanan ditahan telah dihapus.");
+  };
+
+  const printThermalReceipt = (params: {
+    items: CartItem[];
+    subtotalAmount: number;
+    discount: number;
+    finalTotal: number;
+    paidAmount: number;
+    changeAmount: number;
+    paymentMethodLabel: string;
+    customerName?: string;
+    cashierName?: string;
+    voucherCodeText?: string;
+  }) => {
+    if (typeof window === "undefined") return;
+
+    const escapeHtml = (str: string) =>
+      str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const now = new Date();
+    const dateStr = now.toLocaleDateString("id-ID", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+    const timeStr = now.toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    const itemsHtml = params.items
+      .map(
+        (item) => `
+        <div style="margin-bottom:6px;">
+          <div style="font-weight:600;">${escapeHtml(item.name)}</div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;">
+            <span>${item.quantity} x Rp ${Number(item.sellingPrice).toLocaleString("id-ID")}</span>
+            <span>Rp ${(Number(item.sellingPrice) * item.quantity).toLocaleString("id-ID")}</span>
+          </div>
+        </div>`,
+      )
+      .join("");
+
+    const receiptHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Struk My Perfume</title>
+  <style>
+    @page { margin: 4mm; size: 58mm auto; }
+    body { font-family: monospace; font-size: 12px; color: #000; margin: 0; padding: 6px; width: 220px; }
+    .center { text-align: center; }
+    .divider { border-top: 1px dashed #000; margin: 8px 0; }
+    .row { display: flex; justify-content: space-between; margin: 3px 0; }
+    .bold { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div class="center">
+    <div style="font-size:15px;font-weight:bold;">MY PERFUME</div>
+    <div style="font-size:10px;">Jl. Raya Panglegur, Kota Pamekasan</div>
+  </div>
+  <div class="divider"></div>
+  <div style="font-size:11px;">
+    <div>${dateStr} ${timeStr}</div>
+    ${params.cashierName ? `<div>Kasir: ${escapeHtml(params.cashierName)}</div>` : ""}
+    ${params.customerName ? `<div>Pelanggan: ${escapeHtml(params.customerName)}</div>` : ""}
+    <div>Metode: ${escapeHtml(params.paymentMethodLabel)}</div>
+  </div>
+  <div class="divider"></div>
+  ${itemsHtml}
+  <div class="divider"></div>
+  <div class="row"><span>Subtotal</span><span>Rp ${params.subtotalAmount.toLocaleString("id-ID")}</span></div>
+  ${
+    params.discount > 0
+      ? `<div class="row"><span>Diskon${params.voucherCodeText ? ` (${escapeHtml(params.voucherCodeText)})` : ""}</span><span>-Rp ${params.discount.toLocaleString("id-ID")}</span></div>`
+      : ""
+  }
+  <div class="row bold" style="font-size:13px;"><span>Total</span><span>Rp ${params.finalTotal.toLocaleString("id-ID")}</span></div>
+  <div class="row"><span>Bayar</span><span>Rp ${params.paidAmount.toLocaleString("id-ID")}</span></div>
+  <div class="row"><span>Kembali</span><span>Rp ${params.changeAmount.toLocaleString("id-ID")}</span></div>
+  <div class="divider"></div>
+  <div class="center" style="font-size:11px;margin-top:6px;">Terima kasih atas kunjungan Anda!</div>
+</body>
+</html>`;
+
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (doc) {
+      doc.open();
+      doc.write(receiptHtml);
+      doc.close();
+      setTimeout(() => {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        setTimeout(() => {
+          document.body.removeChild(iframe);
+        }, 1500);
+      }, 200);
+    }
+  };
+
+  const handleCheckout = async (
+    cashPaid: number,
+    change: number,
+    options?: { printReceipt?: boolean; paymentMethodLabel?: string },
+  ) => {
     setIsSubmitting(true);
     try {
       await axios.post(API_URL_TRANSACTIONS, {
@@ -462,21 +749,55 @@ export default function PosPage() {
       toast.success("Transaksi Berhasil");
       openWhatsApp({ cashPaid, change });
 
-      setCart([]);
-      localStorage.removeItem("myPerfumeCart");
-      setSelectedCustomer(null);
-      setUsePoints(false);
-      setAppliedVoucher(null);
-      setVoucherCode("");
+      if (options?.printReceipt) {
+        printThermalReceipt({
+          items: cart,
+          subtotalAmount: subtotal,
+          discount: discountPoints + (appliedVoucher?.discount || 0),
+          finalTotal: cartTotal,
+          paidAmount: cashPaid,
+          changeAmount: change,
+          paymentMethodLabel: options.paymentMethodLabel || "Tunai",
+          customerName: selectedCustomer?.name,
+          cashierName: currentUser?.name,
+          voucherCodeText: appliedVoucher?.code,
+        });
+      }
+
+      resetActiveOrder();
       setIsSheetOpen(false);
       setIsPaymentModalOpen(false);
-      setCashPaid("");
       fetchProducts();
     } catch (e: any) {
       toast.error(e.response?.data?.error || "Gagal Transaksi");
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const totalCartItemsQty = useMemo(
+    () => cart.reduce((acc, item) => acc + item.quantity, 0),
+    [cart],
+  );
+
+  const cartViewProps = {
+    cart,
+    selectedCustomer,
+    usePoints,
+    onUsePointsChange: setUsePoints,
+    subtotal,
+    discountAmount: discountPoints + (appliedVoucher?.discount || 0),
+    cartTotal,
+    isSubmitting,
+    onUpdateQuantity: updateQuantity,
+    onRemoveFromCart: removeFromCart,
+    onOpenPaymentModal: () => setIsPaymentModalOpen(true),
+    onOpenEndShiftModal: () => setIsEndShiftOpen(true),
+    appliedVoucher,
+    onOpenMemberModal: () => setIsMemberModalOpen(true),
+    heldOrdersCount: heldOrders.length,
+    onOpenHoldDialog: () => setIsHoldDialogOpen(true),
+    onOpenHeldOrdersModal: () => setIsHeldOrdersModalOpen(true),
   };
 
   return (
@@ -503,98 +824,91 @@ export default function PosPage() {
             minSize={30}
             className="flex flex-col h-full min-h-0"
           >
-            <CartView
-              cart={cart}
-              selectedCustomer={selectedCustomer}
-              onSelectCustomer={setSelectedCustomer}
-              usePoints={usePoints}
-              onUsePointsChange={setUsePoints}
-              subtotal={subtotal}
-              discountAmount={discountPoints + (appliedVoucher?.discount || 0)}
-              cartTotal={cartTotal}
-              isSubmitting={isSubmitting}
-              onUpdateQuantity={updateQuantity}
-              onRemoveFromCart={removeFromCart}
-              onOpenPaymentModal={() => setIsPaymentModalOpen(true)}
-              paymentMethods={paymentMethods}
-              selectedMethodId={selectedMethodId}
-              onSelectMethod={setSelectedMethodId}
-              onOpenEndShiftModal={() => setIsEndShiftOpen(true)}
-              // Props Voucher
-              voucherCode={voucherCode}
-              onVoucherCodeChange={setVoucherCode}
-              onCheckVoucher={handleCheckVoucher}
-              onRemoveVoucher={handleRemoveVoucher}
-              appliedVoucher={appliedVoucher}
-              isCheckingVoucher={isCheckingVoucher}
-              // --- PROP BARU: Buka Modal Pelanggan ---
-              onOpenAddCustomer={() => setIsAddCustomerOpen(true)}
-              onStartNfcScan={handleStartNfcScan}
-              isNfcScanning={isScanning}
-            />
+            <CartView {...cartViewProps} />
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
 
       {/* MOBILE */}
       <div className="h-full md:hidden flex flex-col">
-        <ProductListView
-          products={filteredProducts}
-          isLoading={isLoadingProducts}
-          searchTerm={productSearchTerm}
-          onSearchChange={setProductSearchTerm}
-          onAddToCart={addToCart}
-        />
+        <div className="flex-1 min-h-0 flex flex-col">
+          <ProductListView
+            products={filteredProducts}
+            isLoading={isLoadingProducts}
+            searchTerm={productSearchTerm}
+            onSearchChange={setProductSearchTerm}
+            onAddToCart={addToCart}
+            heldOrdersCount={heldOrders.length}
+            onOpenHeldOrdersModal={() => setIsHeldOrdersModalOpen(true)}
+          />
+        </div>
         <Sheet open={isSheetOpen} onOpenChange={setIsSheetOpen}>
           <SheetTrigger asChild>
-            <Button className="fixed bottom-6 right-6 z-50 h-16 w-16 rounded-full shadow-lg p-0">
-              <ShoppingCart className="h-6 w-6" />
-              {cart.length > 0 && (
-                <span className="absolute -top-2 -right-2 h-6 w-6 rounded-full bg-red-500 text-white flex items-center justify-center text-xs">
-                  {cart.length}
-                </span>
-              )}
-            </Button>
+            <button
+              type="button"
+              className="shrink-0 w-full bg-neutral-950 text-white px-4 py-3.5 flex items-center justify-between shadow-[0_-4px_16px_rgba(0,0,0,0.12)] active:bg-neutral-900 transition-colors"
+            >
+              <div className="flex items-center gap-2.5 text-sm font-semibold">
+                <ShoppingCart className="h-5 w-5" />
+                <span>{totalCartItemsQty} Item(s)</span>
+              </div>
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <span>Rp {cartTotal.toLocaleString("id-ID")}</span>
+                <ChevronUp className="h-4 w-4 text-neutral-300" />
+              </div>
+            </button>
           </SheetTrigger>
-          <SheetContent className="flex flex-col p-0 h-full min-h-0">
+          <SheetContent
+            side="bottom"
+            hideCloseButton
+            className="flex flex-col p-0 h-[92dvh] max-h-[92dvh] rounded-t-2xl overflow-hidden gap-0 bg-neutral-950 border-t-0"
+          >
             <VisuallyHidden>
-              <SheetTitle>Keranjang</SheetTitle>
+              <SheetTitle>Daftar Pesanan</SheetTitle>
             </VisuallyHidden>
 
             <CartView
-              cart={cart}
-              selectedCustomer={selectedCustomer}
-              onSelectCustomer={setSelectedCustomer}
-              usePoints={usePoints}
-              onUsePointsChange={setUsePoints}
-              subtotal={subtotal}
-              discountAmount={discountPoints + (appliedVoucher?.discount || 0)}
-              cartTotal={cartTotal}
-              isSubmitting={isSubmitting}
-              onUpdateQuantity={updateQuantity}
-              onRemoveFromCart={removeFromCart}
-              onOpenPaymentModal={() => setIsPaymentModalOpen(true)}
-              paymentMethods={paymentMethods}
-              selectedMethodId={selectedMethodId}
-              onSelectMethod={setSelectedMethodId}
-              onOpenEndShiftModal={() => setIsEndShiftOpen(true)}
-              // Props Voucher
-              voucherCode={voucherCode}
-              onVoucherCodeChange={setVoucherCode}
-              onCheckVoucher={handleCheckVoucher}
-              onRemoveVoucher={handleRemoveVoucher}
-              appliedVoucher={appliedVoucher}
-              isCheckingVoucher={isCheckingVoucher}
-              // --- PROP BARU ---
-              onOpenAddCustomer={() => setIsAddCustomerOpen(true)}
-              onStartNfcScan={handleStartNfcScan}
-              isNfcScanning={isScanning}
+              {...cartViewProps}
+              onCloseSheet={() => setIsSheetOpen(false)}
             />
           </SheetContent>
         </Sheet>
       </div>
 
       {/* MODAL-MODAL */}
+      <MemberPromoModal
+        isOpen={isMemberModalOpen}
+        onOpenChange={setIsMemberModalOpen}
+        selectedCustomer={selectedCustomer}
+        onSelectCustomer={setSelectedCustomer}
+        onOpenAddCustomer={() => setIsAddCustomerOpen(true)}
+        onStartNfcScan={handleStartNfcScan}
+        isNfcScanning={isScanning}
+        usePoints={usePoints}
+        onUsePointsChange={setUsePoints}
+        totalVirtualPoints={totalVirtualPoints}
+        potentialPoints={potentialPoints}
+      />
+
+      <HoldOrderDialog
+        isOpen={isHoldDialogOpen}
+        onOpenChange={setIsHoldDialogOpen}
+        defaultLabel={selectedCustomer?.name || ""}
+        itemCount={totalCartItemsQty}
+        totalAmount={cartTotal}
+        onConfirmHold={handleConfirmHoldOrder}
+      />
+
+      <HeldOrdersModal
+        isOpen={isHeldOrdersModalOpen}
+        onOpenChange={setIsHeldOrdersModalOpen}
+        heldOrders={heldOrders}
+        hasActiveCart={cart.length > 0}
+        onResumeOrder={handleResumeHeldOrder}
+        onDeleteOrder={handleDeleteHeldOrder}
+        onClearAll={handleClearAllHeldOrders}
+      />
+
       <PaymentModal
         isOpen={isPaymentModalOpen}
         onOpenChange={setIsPaymentModalOpen}
@@ -603,6 +917,15 @@ export default function PosPage() {
         onCashPaidChange={setCashPaid}
         onSubmit={handleCheckout}
         isSubmitting={isSubmitting}
+        paymentMethods={paymentMethods}
+        selectedMethodId={selectedMethodId}
+        onSelectMethod={setSelectedMethodId}
+        voucherCode={voucherCode}
+        onVoucherCodeChange={setVoucherCode}
+        onCheckVoucher={handleCheckVoucher}
+        onRemoveVoucher={handleRemoveVoucher}
+        appliedVoucher={appliedVoucher}
+        isCheckingVoucher={isCheckingVoucher}
       />
 
       {/* --- MODAL TAMBAH PELANGGAN (BARU) --- */}

@@ -1,4 +1,4 @@
-//frontend/src/components/pos/cart-view.tsx
+// frontend/src/components/pos/cart-view.tsx
 "use client";
 
 import {
@@ -6,55 +6,32 @@ import {
   Plus,
   Trash2,
   DoorClosed,
-  Loader2,
-  X,
-  Ticket,
-  UserPlus, // <-- 1. IMPOR IKON INI
-  Nfc,
+  PauseCircle,
+  Clock,
+  ShoppingCart,
+  ChevronDown,
+  CreditCard,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { CustomerCombobox, Customer } from "./customer-combobox";
+import { Customer } from "./customer-combobox";
 
-// ... (Interface Product, CartItem, PaymentMethod TETAP SAMA)
 interface Product {
   id: number;
   name: string;
   sellingPrice: number;
   stock: number;
 }
+
 interface CartItem extends Product {
   quantity: number;
 }
-interface PaymentMethod {
-  id: number;
-  name: string;
-}
 
 interface CartViewProps {
-  // ... props lama tetap sama ...
   cart: CartItem[];
   selectedCustomer: Customer | null;
-  onSelectCustomer: (customer: Customer | null) => void;
   usePoints: boolean;
   onUsePointsChange: (value: boolean) => void;
   subtotal: number;
@@ -64,29 +41,21 @@ interface CartViewProps {
   onUpdateQuantity: (productId: number, newQuantity: number) => void;
   onRemoveFromCart: (productId: number) => void;
   onOpenPaymentModal: () => void;
-  paymentMethods: PaymentMethod[];
-  selectedMethodId: number | null;
-  onSelectMethod: (id: number) => void;
   onOpenEndShiftModal: () => void;
-
-  // Props Voucher
-  voucherCode: string;
-  onVoucherCodeChange: (val: string) => void;
-  onCheckVoucher: () => void;
-  onRemoveVoucher: () => void;
   appliedVoucher: { code: string; discount: number } | null;
-  isCheckingVoucher: boolean;
-
-  // --- 2. TAMBAHKAN PROP BARU INI ---
-  onOpenAddCustomer: () => void;
-  onStartNfcScan: () => void;
-  isNfcScanning: boolean;
+  // Member modal trigger
+  onOpenMemberModal: () => void;
+  // Tahan Pesanan
+  heldOrdersCount: number;
+  onOpenHoldDialog: () => void;
+  onOpenHeldOrdersModal: () => void;
+  // Mobile bottom-sheet collapse bar
+  onCloseSheet?: () => void;
 }
 
 export function CartView({
   cart,
   selectedCustomer,
-  onSelectCustomer,
   usePoints,
   onUsePointsChange,
   subtotal,
@@ -96,294 +65,272 @@ export function CartView({
   onUpdateQuantity,
   onRemoveFromCart,
   onOpenPaymentModal,
-  paymentMethods,
-  selectedMethodId,
-  onSelectMethod,
   onOpenEndShiftModal,
-  // Voucher
-  voucherCode,
-  onVoucherCodeChange,
-  onCheckVoucher,
-  onRemoveVoucher,
   appliedVoucher,
-  isCheckingVoucher,
-  // Prop Baru
-  onOpenAddCustomer, // <-- Destructure ini
-  onStartNfcScan,
-  isNfcScanning,
+  onOpenMemberModal,
+  heldOrdersCount,
+  onOpenHoldDialog,
+  onOpenHeldOrdersModal,
+  onCloseSheet,
 }: CartViewProps) {
-  // Hitung diskon voucher dalam angka (untuk keperluan hitung poin)
   const voucherDiscount = appliedVoucher ? appliedVoucher.discount : 0;
-
-  // Poin dihitung dari (Subtotal - Diskon Voucher) sesuai logika Backend
-  const potentialPoints = Math.floor((subtotal - voucherDiscount) / 30000);
-
-  // Total Poin Virtual = Saldo Sekarang + Poin yang akan didapat
+  const potentialPoints = Math.floor(
+    Math.max(0, subtotal - voucherDiscount) / 30000,
+  );
   const totalVirtualPoints = (selectedCustomer?.points || 0) + potentialPoints;
+  const totalItemQty = cart.reduce((acc, item) => acc + item.quantity, 0);
+
   return (
-    <div className="flex flex-1 flex-col min-h-0">
-      {/* Header */}
-      <div className="p-4 border-b shrink-0 flex justify-between items-center bg-gray-50">
-        <h2 className="text-2xl font-bold">Keranjang</h2>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onOpenEndShiftModal}
-          className="text-red-600 border-red-200 hover:bg-red-50"
+    <div
+      className={`flex flex-1 flex-col min-h-0 ${
+        onCloseSheet ? "bg-neutral-950" : "bg-white"
+      }`}
+    >
+      {/* Top Black Summary Bar (Mobile Bottom Sheet Header) */}
+      {onCloseSheet && (
+        <button
+          type="button"
+          onClick={onCloseSheet}
+          className="w-full shrink-0 bg-neutral-950 text-white px-3.5 py-2.5 flex items-center justify-between active:bg-neutral-900 transition-colors"
         >
-          <DoorClosed className="h-4 w-4 mr-2" /> Shift
-        </Button>
-      </div>
+          <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold">
+            <ShoppingCart className="h-4 w-4" />
+            <span>{totalItemQty} Item(s)</span>
+          </div>
+          <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold">
+            <span>Rp {cartTotal.toLocaleString("id-ID")}</span>
+            <ChevronDown className="h-4 w-4 text-neutral-300" />
+          </div>
+        </button>
+      )}
 
-      {/* Pelanggan */}
-      <div className="px-1 border-b shrink-0">
-        <div className="mb-0">
-          {/* <Label className="mb-2 block">Pelanggan</Label> */}
+      {/* White Panel */}
+      <div
+        className={`flex flex-1 flex-col min-h-0 bg-white overflow-hidden ${
+          onCloseSheet ? "rounded-t-2xl" : ""
+        }`}
+      >
+        {/* Header Daftar Pesanan */}
+        <div className="px-3.5 py-2.5 border-b border-neutral-200 shrink-0 flex justify-between items-center gap-2 bg-white">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <ShoppingCart className="h-4 w-4 text-neutral-950 shrink-0" />
+            <h2 className="text-sm sm:text-base font-bold text-neutral-950 truncate">
+              Daftar Pesanan
+            </h2>
+          </div>
 
-          {/* --- 3. UBAH BAGIAN INI --- */}
-          <div className="flex gap-1 items-start">
-            <div className="flex-1">
-              {selectedCustomer ? (
-                <div className="flex items-center justify-between rounded-md border p-2 bg-white">
-                  <div className="space-y-1">
-                    <p className="font-medium">{selectedCustomer.name}</p>
-                    <p className="text-sm text-muted-foreground">
-                      Poin: {selectedCustomer.points}
-                    </p>
-                    {selectedCustomer.rfmSegment && (
-                      <span className="text-[10px] bg-primary/10 text-primary w-fit px-1 rounded mt-1">
-                        {selectedCustomer.rfmSegment}
-                      </span>
-                    )}
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => onSelectCustomer(null)}
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                </div>
-              ) : (
-                <CustomerCombobox onSelectCustomer={onSelectCustomer} />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenHeldOrdersModal}
+              className={`h-7 px-2 rounded-md border-neutral-300 text-[11px] font-medium gap-1 ${
+                heldOrdersCount > 0
+                  ? "bg-neutral-100 border-neutral-900 text-neutral-950"
+                  : "text-neutral-700 hover:bg-neutral-100"
+              }`}
+              title="Lihat Daftar Pesanan Ditahan"
+            >
+              <Clock className="h-3 w-3" />
+              <span>Tahan Pesanan</span>
+              {heldOrdersCount > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-950 px-1 text-[10px] font-bold text-white">
+                  {heldOrdersCount}
+                </span>
               )}
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenEndShiftModal}
+              className="h-7 px-2 rounded-md border-neutral-300 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 gap-1"
+              title="Tutup Shift"
+            >
+              <DoorClosed className="h-3 w-3" />
+              <span>Shift</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Daftar Item (Card Layout Compact Hitam Putih) */}
+        <ScrollArea className="flex-1 min-h-0 px-3 py-2">
+          {cart.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-36 text-center text-neutral-400 space-y-1.5 border border-dashed border-neutral-200 rounded-xl">
+              <ShoppingCart className="h-7 w-7 opacity-40" />
+              <p className="text-xs font-medium text-neutral-500">
+                Keranjang masih kosong
+              </p>
+              <p className="text-[11px] text-neutral-400">
+                Pilih produk untuk memulai transaksi.
+              </p>
             </div>
-
-            {/* Tombol Tambah Pelanggan Baru & NFC */}
-            {!selectedCustomer && (
-              <div className="flex gap-1">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={onStartNfcScan}
-                  title="Scan Kartu NFC (Klik lagi untuk batal)"
-                  className={isNfcScanning ? "animate-pulse border-blue-500 text-blue-500 bg-blue-50" : ""}
-                >
-                  <Nfc className="h-5 w-5" />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={onOpenAddCustomer}
-                  title="Pelanggan Baru"
-                >
-                  <UserPlus className="h-5 w-5" />
-                </Button>
-              </div>
-            )}
-          </div>
-          {/* --------------------------- */}
-        </div>
-      </div>
-
-      {/* ... (SISA KODE KE BAWAH TETAP SAMA: ScrollArea, Footer, dll) ... */}
-      <ScrollArea className="flex-1 min-h-0 px-2">
-        {/* ... Tabel ... */}
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Produk</TableHead>
-              <TableHead>Qty</TableHead>
-              <TableHead className="text-right">Subtotal</TableHead>
-              <TableHead className="w-10"></TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {cart.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={4}
-                  className="text-center h-24 text-muted-foreground"
-                >
-                  Keranjang kosong
-                </TableCell>
-              </TableRow>
-            ) : (
-              cart.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell className="font-medium">
-                    {item.name}
-                    <br />
-                    <span className="text-xs text-muted-foreground">
-                      @ Rp {Number(item.sellingPrice).toLocaleString("id-ID")}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="h-6 w-6"
-                        onClick={() =>
-                          onUpdateQuantity(item.id, item.quantity - 1)
-                        }
-                      >
-                        <Minus className="h-3 w-3" />
-                      </Button>
-                      <span className="w-6 text-center">{item.quantity}</span>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="h-6 w-6"
-                        onClick={() =>
-                          onUpdateQuantity(item.id, item.quantity + 1)
-                        }
-                      >
-                        <Plus className="h-3 w-3" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    Rp{" "}
-                    {(Number(item.sellingPrice) * item.quantity).toLocaleString(
-                      "id-ID",
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="text-red-500"
-                      onClick={() => onRemoveFromCart(item.id)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </ScrollArea>
-
-      <div className="p-2 border-t shrink-0 bg-white space-y-2">
-        <div className="flex justify-between text-sm text-muted-foreground">
-          <span>Subtotal</span>
-          <span>Rp {subtotal.toLocaleString("id-ID")}</span>
-        </div>
-
-        {/* Input Voucher */}
-        <div className="flex gap-1">
-          <div className="relative flex-1">
-            <Ticket className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Kode Voucher"
-              className="pl-8"
-              value={voucherCode}
-              onChange={(e) =>
-                onVoucherCodeChange(e.target.value.toUpperCase())
-              }
-              disabled={!!appliedVoucher}
-            />
-          </div>
-          {appliedVoucher ? (
-            <Button
-              variant="destructive"
-              size="icon"
-              onClick={onRemoveVoucher}
-              title="Hapus Voucher"
-            >
-              <X className="h-4 w-4" />
-            </Button>
           ) : (
-            <Button
-              variant="secondary"
-              onClick={onCheckVoucher}
-              disabled={isCheckingVoucher || !voucherCode}
-            >
-              {isCheckingVoucher ? <Loader2 className="animate-spin" /> : "Cek"}
-            </Button>
+            <div className="space-y-1.5">
+              {cart.map((item) => {
+                const lineTotal = Number(item.sellingPrice) * item.quantity;
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-lg border border-neutral-200/90 bg-neutral-50/70 px-3 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-[13px] text-neutral-950 leading-tight truncate">
+                        {item.name}
+                      </p>
+                      <p className="font-bold text-[13px] text-neutral-950 shrink-0">
+                        Rp {lineTotal.toLocaleString("id-ID")}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 mt-1.5">
+                      <p className="text-[11px] text-neutral-500">
+                        @ Rp {Number(item.sellingPrice).toLocaleString("id-ID")}
+                      </p>
+
+                      <div className="flex items-center gap-1.5">
+                        <div className="inline-flex items-center rounded-md border border-neutral-200 bg-white h-6">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateQuantity(item.id, item.quantity - 1)
+                            }
+                            className="w-6 h-full flex items-center justify-center text-neutral-700 hover:bg-neutral-100 rounded-l-md transition-colors"
+                            aria-label="Kurangi jumlah"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <span className="w-6 text-center text-[11px] font-bold text-neutral-950 select-none">
+                            {item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateQuantity(item.id, item.quantity + 1)
+                            }
+                            className="w-6 h-full flex items-center justify-center text-neutral-700 hover:bg-neutral-100 rounded-r-md transition-colors"
+                            aria-label="Tambah jumlah"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-6 w-6 text-neutral-400 hover:text-neutral-950 hover:bg-neutral-200/60"
+                          onClick={() => onRemoveFromCart(item.id)}
+                          title="Hapus item"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
-        </div>
-        {appliedVoucher && (
-          <div className="flex justify-between text-green-600 font-medium text-sm bg-green-50 p-2 rounded border border-green-200">
-            <span>Voucher ({appliedVoucher.code})</span>
-            <span>- Rp {appliedVoucher.discount.toLocaleString("id-ID")}</span>
-          </div>
-        )}
+        </ScrollArea>
 
-        {/* Diskon Poin */}
-        {selectedCustomer && totalVirtualPoints >= 10 && (
-          <div className="flex items-center justify-between p-2 bg-blue-50 rounded-md border border-blue-100">
-            <Label htmlFor="pts" className="flex flex-col">
-              <span className="font-semibold text-blue-700">
-                Tukar 10 Poin ✨
+        {/* Footer Ringkasan & Aksi */}
+        <div className="px-3.5 pt-2.5 pb-3 border-t border-neutral-200 shrink-0 bg-white space-y-2">
+          {/* Info Member & Tukar Poin Cepat jika aktif */}
+          {selectedCustomer && totalVirtualPoints >= 10 && (
+            <div className="flex items-center justify-between px-2.5 py-1.5 bg-neutral-100 rounded-lg border border-neutral-200">
+              <Label
+                htmlFor="pts-inline"
+                className="flex flex-col cursor-pointer"
+              >
+                <span className="text-xs font-semibold text-neutral-950">
+                  Tukar 10 Poin (-Rp 30.000)
+                </span>
+                <span className="text-[10px] font-normal text-neutral-500">
+                  Saldo: {selectedCustomer.points} + Baru: {potentialPoints}
+                </span>
+              </Label>
+              <Switch
+                id="pts-inline"
+                checked={usePoints}
+                onCheckedChange={onUsePointsChange}
+              />
+            </div>
+          )}
+
+          {/* Subtotal */}
+          <div className="flex justify-between items-center text-xs text-neutral-600">
+            <span>Subtotal</span>
+            <span className="font-semibold text-neutral-900">
+              Rp {subtotal.toLocaleString("id-ID")}
+            </span>
+          </div>
+
+          {/* Diskon (Voucher / Poin) jika ada */}
+          {discountAmount > 0 && (
+            <div className="flex justify-between items-center text-xs text-neutral-700">
+              <span>
+                Diskon{appliedVoucher ? ` (${appliedVoucher.code})` : ""}
               </span>
-              <span className="text-xs font-normal text-blue-600">
-                (Saldo: {selectedCustomer.points} + Baru: {potentialPoints})
+              <span className="font-semibold text-neutral-950">
+                - Rp {discountAmount.toLocaleString("id-ID")}
               </span>
-            </Label>
-            <Switch
-              id="pts"
-              checked={usePoints}
-              onCheckedChange={onUsePointsChange}
-            />
+            </div>
+          )}
+
+          {/* Total */}
+          <div className="flex justify-between items-center pt-0.5">
+            <span className="text-sm font-bold text-neutral-950">Total</span>
+            <span className="text-lg font-extrabold text-neutral-950">
+              Rp {cartTotal.toLocaleString("id-ID")}
+            </span>
           </div>
-        )}
-        {discountAmount > 0 && (
-          <div className="flex justify-between text-green-600 font-medium text-sm">
-            <span>Diskon Poin</span>
-            <span>- Rp {discountAmount.toLocaleString("id-ID")}</span>
+
+          {/* Tombol 2 Kolom: MEMBER (F3) & TAHAN */}
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onOpenMemberModal}
+              className={`h-9 rounded-lg text-[11px] font-bold uppercase tracking-wide gap-1.5 ${
+                selectedCustomer
+                  ? "border-neutral-950 bg-neutral-100 text-neutral-950 hover:bg-neutral-200"
+                  : "border-neutral-300 text-neutral-900 hover:bg-neutral-100"
+              }`}
+              title="Pilih Member / Poin (F3)"
+            >
+              <CreditCard className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {selectedCustomer ? selectedCustomer.name : "MEMBER (F3)"}
+              </span>
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onOpenHoldDialog}
+              disabled={isSubmitting || cart.length === 0}
+              className="h-9 rounded-lg border-neutral-300 text-[11px] font-bold uppercase tracking-wide text-neutral-900 hover:bg-neutral-100 gap-1.5"
+              title="Tahan pesanan sementara"
+            >
+              <PauseCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>TAHAN</span>
+            </Button>
           </div>
-        )}
 
-        <Separator />
-
-        {/* Total Akhir */}
-        <div className="flex justify-between text-xl font-bold">
-          <span>Total</span>
-          <span>Rp {cartTotal.toLocaleString("id-ID")}</span>
-        </div>
-
-        {/* Metode Bayar & Tombol */}
-        <div className="space-y-1">
-          <Label className="text-xs text-muted-foreground">
-            Metode Pembayaran
-          </Label>
-          <Select
-            value={selectedMethodId?.toString() || ""}
-            onValueChange={(v) => onSelectMethod(Number(v))}
+          {/* Tombol Utama Hitam Putih: TERIMA PEMBAYARAN */}
+          <Button
+            type="button"
+            onClick={onOpenPaymentModal}
+            disabled={isSubmitting || cart.length === 0}
+            className="w-full h-10 rounded-lg bg-neutral-950 hover:bg-neutral-800 text-white text-xs sm:text-sm font-bold uppercase tracking-wider gap-2"
           >
-            <SelectTrigger>
-              <SelectValue placeholder="Pilih..." />
-            </SelectTrigger>
-            <SelectContent>
-              {paymentMethods.map((m) => (
-                <SelectItem key={m.id} value={m.id.toString()}>
-                  {m.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            <CreditCard className="h-4 w-4" />
+            <span>TERIMA PEMBAYARAN</span>
+          </Button>
         </div>
-        <Button
-          size="lg"
-          className="w-full text-lg"
-          onClick={onOpenPaymentModal}
-          disabled={isSubmitting || cart.length === 0 || !selectedMethodId}
-        >
-          Bayar
-        </Button>
       </div>
     </div>
   );
