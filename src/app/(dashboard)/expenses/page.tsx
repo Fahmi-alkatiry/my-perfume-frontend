@@ -44,6 +44,7 @@ interface PaginationInfo {
 
 export default function ExpensesPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [totalAmount, setTotalAmount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
   // Pagination & Filtering state
@@ -72,6 +73,7 @@ export default function ExpensesPage() {
       setIsLoading(true);
       const res = await axios.get(API_URL, { params: apiQuery });
       setExpenses(res.data.data);
+      setTotalAmount(Number(res.data.totalAmount || 0));
       if (res.data.pagination) setPaginationInfo(res.data.pagination);
     } catch (error) { toast.error("Gagal memuat data pengeluaran"); }
     finally { setIsLoading(false); }
@@ -192,6 +194,16 @@ export default function ExpensesPage() {
           {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : null}
           Terapkan Filter
         </Button>
+      </div>
+
+      <div className="rounded-lg border bg-card p-4 shadow-sm">
+        <p className="text-sm text-muted-foreground">Total pengeluaran pada rentang tanggal terpilih</p>
+        <p className="mt-1 text-2xl font-bold text-red-600">
+          Rp {totalAmount.toLocaleString("id-ID")}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {paginationInfo.totalCount} catatan pengeluaran
+        </p>
       </div>
 
       {/* DATA TABLE */}

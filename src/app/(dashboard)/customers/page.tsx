@@ -61,6 +61,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"; // <-- IMPORT TABS
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { PaginationBar } from "@/components/products/PaginationBar";
 
 // --- Tipe Data ---
@@ -154,7 +161,7 @@ export default function CustomersPage() {
     limit: 10,
   });
   const [searchTerm, setSearchTerm] = useState("");
-  const [apiQuery, setApiQuery] = useState({ page: 1, search: "" });
+  const [apiQuery, setApiQuery] = useState({ page: 1, search: "", sort: "recent_visit" });
   const [formState, setFormState] = useState(defaultFormState);
   const [nfcBuffer, setNfcBuffer] = useState("");
 
@@ -170,8 +177,6 @@ export default function CustomersPage() {
       const response = await axios.get(API_URL, {
         params: {
           ...apiQuery,
-          sort: "createdAt",
-          order: "desc",
         },
       });
 
@@ -364,7 +369,10 @@ export default function CustomersPage() {
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
-    setApiQuery({ page: 1, search: searchTerm });
+    setApiQuery((prev) => ({ ...prev, page: 1, search: searchTerm }));
+  };
+  const handleSortChange = (sort: string) => {
+    setApiQuery((prev) => ({ ...prev, page: 1, sort }));
   };
   const handlePageChange = (newPage: number) => {
     if (newPage < 1 || newPage > paginationInfo.totalPages) return;
@@ -387,7 +395,7 @@ export default function CustomersPage() {
           </Button>
         </div>
       </div>
-      <form onSubmit={handleSearchSubmit} className="flex gap-2 mb-4">
+      <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row gap-2 mb-4">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
@@ -398,6 +406,18 @@ export default function CustomersPage() {
           />
         </div>
         <Button type="submit">Cari</Button>
+        <Select value={apiQuery.sort} onValueChange={handleSortChange}>
+          <SelectTrigger aria-label="Urutkan pelanggan" className="w-full sm:w-64">
+            <SelectValue placeholder="Urutkan pelanggan" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="recent_visit">Kunjungan terbaru</SelectItem>
+            <SelectItem value="top_spend">Belanja terbanyak</SelectItem>
+            <SelectItem value="most_points">Poin terbanyak</SelectItem>
+            <SelectItem value="most_visits">Kunjungan terbanyak</SelectItem>
+            <SelectItem value="newest">Baru terdaftar</SelectItem>
+          </SelectContent>
+        </Select>
       </form>
 
       {/* Tabel Pelanggan (Sama) */}

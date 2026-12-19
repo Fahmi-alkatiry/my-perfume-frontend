@@ -62,8 +62,6 @@ interface PaymentMethod {
   name: string;
 }
 
-const HELD_ORDERS_STORAGE_KEY = "myPerfumeHeldOrders";
-
 const API_URL_PRODUCTS = "/products";
 const API_URL_CUSTOMERS = "/customers"; // <-- API Customer
 const API_URL_TRANSACTIONS = "/transactions";
@@ -71,6 +69,7 @@ const API_URL_AUTH_ME = "/auth/me";
 const API_URL_PAYMENT_METHODS = "/payment-methods";
 const API_URL_SHIFTS = "/shifts";
 const API_URL_VOUCHER_CHECK = "/vouchers/check";
+const API_URL_HELD_ORDERS = "/held-orders";
 
 export default function PosPage() {
   const router = useRouter();
@@ -126,9 +125,8 @@ export default function PosPage() {
   const [isAddingCustomer, setIsAddingCustomer] = useState(false);
   // ----------------------------------
 
-  // --- STATE TAHAN PESANAN (LocalStorage) ---
+  // --- STATE TAHAN PESANAN (Database) ---
   const [heldOrders, setHeldOrders] = useState<HeldOrder[]>([]);
-  const [hasLoadedHeldOrders, setHasLoadedHeldOrders] = useState(false);
   const [isHoldDialogOpen, setIsHoldDialogOpen] = useState(false);
   const [isHeldOrdersModalOpen, setIsHeldOrdersModalOpen] = useState(false);
   const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
@@ -191,32 +189,52 @@ export default function PosPage() {
     }
   }, [selectedCustomer]);
 
-  // Load & Sync Daftar Pesanan Ditahan dari LocalStorage
+  // Muat pesanan ditahan dari database.
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const savedHeldOrders = localStorage.getItem(HELD_ORDERS_STORAGE_KEY);
-      if (savedHeldOrders) {
-        const parsed = JSON.parse(savedHeldOrders);
-        if (Array.isArray(parsed)) {
-          setHeldOrders(parsed);
-        }
-      }
-    } catch {
-      setHeldOrders([]);
-    } finally {
-      setHasLoadedHeldOrders(true);
-    }
-  }, []);
+    let isMounted = true;
+    axios
+      .get(API_URL_HELD_ORDERS)
+      .then(async (response) => {
+        let savedOrders: HeldOrder[] = response.data;
+        let migrationFailed = false;
+        try {
+          const legacy = localStorage.getItem("myPerfumeHeldOrders");
+          const legacyOrders: HeldOrder[] = legacy ? JSON.parse(legacy) : [];
+          const knownIds = new Set(savedOrders.map((order) => order.id));
 
-  useEffect(() => {
-    if (typeof window === "undefined" || !hasLoadedHeldOrders) return;
-    try {
-      localStorage.setItem(HELD_ORDERS_STORAGE_KEY, JSON.stringify(heldOrders));
-    } catch {
-      toast.error("Gagal menyimpan pesanan ditahan ke penyimpanan browser.");
-    }
-  }, [heldOrders, hasLoadedHeldOrders]);
+          for (const order of legacyOrders) {
+            if (knownIds.has(order.id)) continue;
+            try {
+              const saved = await axios.post(API_URL_HELD_ORDERS, {
+                label: order.label,
+                payload: order,
+              });
+              savedOrders = [saved.data, ...savedOrders];
+              knownIds.add(order.id);
+            } catch {
+              migrationFailed = true;
+              break;
+            }
+          }
+
+          if (!migrationFailed) {
+            localStorage.removeItem("myPerfumeHeldOrders");
+          } else {
+            toast.error("Sebagian pesanan lama belum berhasil dipindahkan ke database.");
+          }
+        } catch {
+          // Local storage may be unavailable; server data remains usable.
+        }
+
+        if (isMounted) setHeldOrders(savedOrders);
+      })
+      .catch(() => {
+        if (isMounted) toast.error("Gagal mengambil pesanan yang ditahan.");
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // Initial Fetch
   const fetchProducts = async () => {
@@ -532,21 +550,29 @@ export default function PosPage() {
     };
   };
 
-  const handleConfirmHoldOrder = (customLabel: string) => {
+  const handleConfirmHoldOrder = async (customLabel: string) => {
     if (cart.length === 0) {
       toast.error("Keranjang masih kosong.");
       return;
     }
 
     const newHeldOrder = buildHeldOrderSnapshot(customLabel);
-    setHeldOrders((prev) => [newHeldOrder, ...prev]);
-    resetActiveOrder();
-    setIsHoldDialogOpen(false);
-    setIsSheetOpen(false);
-    toast.success(`Pesanan "${newHeldOrder.label}" berhasil ditahan.`);
+    try {
+      const response = await axios.post(API_URL_HELD_ORDERS, {
+        label: newHeldOrder.label,
+        payload: newHeldOrder,
+      });
+      setHeldOrders((prev) => [response.data, ...prev]);
+      resetActiveOrder();
+      setIsHoldDialogOpen(false);
+      setIsSheetOpen(false);
+      toast.success(`Pesanan "${newHeldOrder.label}" berhasil ditahan.`);
+    } catch (error: any) {
+      toast.error(error.response?.data?.error || "Gagal menyimpan pesanan ditahan.");
+    }
   };
 
-  const handleResumeHeldOrder = (
+  const handleResumeHeldOrder = async (
     order: HeldOrder,
     holdActiveFirst: boolean,
   ) => {
@@ -580,13 +606,25 @@ export default function PosPage() {
       });
     }
 
-    setHeldOrders((prev) => {
-      const remaining = prev.filter((item) => item.id !== order.id);
+    try {
+      let newlyHeldOrder: HeldOrder | null = null;
       if (holdActiveFirst && cart.length > 0) {
-        return [buildHeldOrderSnapshot(), ...remaining];
+        const activeOrder = buildHeldOrderSnapshot();
+        const saved = await axios.post(API_URL_HELD_ORDERS, {
+          label: activeOrder.label,
+          payload: activeOrder,
+        });
+        newlyHeldOrder = saved.data;
       }
-      return remaining;
-    });
+      await axios.delete(`${API_URL_HELD_ORDERS}/${order.id}`);
+      setHeldOrders((prev) => [
+        ...(newlyHeldOrder ? [newlyHeldOrder] : []),
+        ...prev.filter((item) => item.id !== order.id),
+      ]);
+    } catch (error: any) {
+      toast.error(error.response?.data?.error || "Gagal memuat pesanan ditahan.");
+      return;
+    }
 
     setCart(validatedCart);
     setSelectedCustomer(order.customer);
@@ -608,14 +646,24 @@ export default function PosPage() {
     }
   };
 
-  const handleDeleteHeldOrder = (orderId: string) => {
-    setHeldOrders((prev) => prev.filter((o) => o.id !== orderId));
-    toast.info("Pesanan ditahan dihapus.");
+  const handleDeleteHeldOrder = async (orderId: string) => {
+    try {
+      await axios.delete(`${API_URL_HELD_ORDERS}/${orderId}`);
+      setHeldOrders((prev) => prev.filter((o) => o.id !== orderId));
+      toast.info("Pesanan ditahan dihapus.");
+    } catch (error: any) {
+      toast.error(error.response?.data?.error || "Gagal menghapus pesanan.");
+    }
   };
 
-  const handleClearAllHeldOrders = () => {
-    setHeldOrders([]);
-    toast.info("Semua pesanan ditahan telah dihapus.");
+  const handleClearAllHeldOrders = async () => {
+    try {
+      await axios.delete(API_URL_HELD_ORDERS);
+      setHeldOrders([]);
+      toast.info("Semua pesanan ditahan telah dihapus.");
+    } catch (error: any) {
+      toast.error(error.response?.data?.error || "Gagal menghapus semua pesanan.");
+    }
   };
 
   const printThermalReceipt = (params: {

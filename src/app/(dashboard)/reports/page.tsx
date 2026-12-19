@@ -50,6 +50,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Calendar } from "@/components/ui/calendar";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -83,10 +90,15 @@ interface TransactionDetail {
 interface Transaction {
   id: number;
   createdAt: string;
+  totalPrice: number;
   finalAmount: number;
+  discountByVoucher: number | null;
+  discountByPoints: number | null;
+  pointsEarned: number | null;
+  pointsUsed: number | null;
   totalMargin: number;
-  status: "COMPLETED" | "CANCELLED";
-  customer: { name: string; phoneNumber: string | null } | null;
+  status: "COMPLETED" | "CANCELLED" | "PENDING";
+  customer: { name: string; phoneNumber: string | null; points: number } | null;
   user: { name: string } | null;
   paymentMethod: { name: string } | null;
   details: TransactionDetail[];
@@ -144,6 +156,7 @@ export default function ReportsPage() {
     page: 1,
     startDate: format(startOfMonth(new Date()), "yyyy-MM-dd"),
     endDate: format(new Date(), "yyyy-MM-dd"),
+    status: "ALL",
   });
 
   const fetchTransactions = async () => {
@@ -169,6 +182,7 @@ export default function ReportsPage() {
       page: 1,
       startDate: date?.from ? format(date.from, "yyyy-MM-dd") : "",
       endDate: date?.to ? format(date.to, "yyyy-MM-dd") : "",
+      status: apiQuery.status,
     });
   };
 
@@ -303,46 +317,63 @@ const handleResendWA = (tx: Transaction) => {
     minute: "2-digit",
   });
 
-  // --- Format Item List with Proper Column ---
+  // Format struk sama dengan pesan otomatis saat transaksi.
   const orderDetails = tx.details
     .map(
-      (item, i) =>
-        `${i + 1}. ${item.product.name} — ${item.quantity}x Rp ${Number(
-          item.priceAtTransaction
+      (item) =>
+        `${item.product.name} x${item.quantity} = Rp ${Number(
+          item.priceAtTransaction * item.quantity
         ).toLocaleString("id-ID")}`
     )
     .join("\n");
 
-  // --- Normalisasi Nomor WhatsApp ---
-  let phone = tx.customer.phoneNumber.replace(/\D/g, ""); // hapus spasi, -, dll
+  let phone = tx.customer.phoneNumber.replace(/\D/g, "");
   if (phone.startsWith("0")) phone = "62" + phone.slice(1);
   if (!phone.startsWith("62")) phone = "62" + phone;
 
-  // --- Deteksi device ---
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const baseUrl = isMobile
     ? "https://api.whatsapp.com/send"
     : "https://web.whatsapp.com/send";
 
-  // --- Template WhatsApp Struk ---
-  const message = `🧾 *My Perfume - Struk Belanja*
+  const voucherDiscount = Number(tx.discountByVoucher || 0);
+  const pointDiscount = Number(tx.discountByPoints || 0);
+  const totalDiscount = voucherDiscount + pointDiscount;
+  const voucherRow = voucherDiscount > 0
+    ? `\u{1F3DF}\uFE0F Voucher       : -Rp ${voucherDiscount.toLocaleString("id-ID")}\n`
+    : "";
+  const pointDiscountRow = pointDiscount > 0
+    ? `\u{1F381} Potong Poin   : -Rp ${pointDiscount.toLocaleString("id-ID")}\n`
+    : "";
 
-📍 Jl. Raya Panglegur, Kota Pamekasan
-🗓 ${dateStr} | ${timeStr}
-👤 Pelanggan: ${tx.customer.name}
-🔖 ID Transaksi: #${tx.id}
+  const divider = "\u2501".repeat(16);
+  const message = `\u{1F9FE} *My Perfume - Struk Belanja*
 
-━━━━━━━━━━━━━━━━
+\u{1F4CD} Jl. Raya Panglegur, Kota Pamekasan
+\u{1F5D3}\uFE0F ${dateStr} | \u{23F0} ${timeStr}
+\u{1F464} Pelanggan: ${tx.customer.name}
+
+${divider}
    *Detail Pesanan*
-━━━━━━━━━━━━━━━━
+${divider}
 ${orderDetails}
 
-💳 *Total:* Rp ${Number(tx.finalAmount).toLocaleString("id-ID")}
-💰 Pembayaran: ${tx.paymentMethod?.name || "-"}
+${divider}
+\u{1F4B0} *Ringkasan*
+${divider}
+\u{1F4B5} Subtotal      : Rp ${Number(tx.totalPrice).toLocaleString("id-ID")}
+${voucherRow}${pointDiscountRow}${totalDiscount > 0 ? `${divider}\n` : ""}\u{1F4B3} *Total Bayar   : Rp ${Number(tx.finalAmount).toLocaleString("id-ID")}*
 
-━━━━━━━━━━━━━━━━
-🙏 Terima kasih telah berbelanja di My Perfume!
-Simpan nomor ini untuk promo & katalog terbaru.
+${divider}
+\u2728 *Info Poin*
+${divider}
+\u{1F4C8} Poin Didapat : +${Number(tx.pointsEarned || 0)}
+\u{1F4C9} Poin Ditukar : -${Number(tx.pointsUsed || 0)}
+\u{1F3C6} *Total Poin   : ${Number(tx.customer.points || 0)}*
+
+${divider}
+\u{1F64F} Terima kasih telah berbelanja di My Perfume!
+Simpan nomor ini untuk info promo dan katalog terbaru.
 IG: @Myperfumeee_`;
 
   // Kirim ke WhatsApp
@@ -437,6 +468,22 @@ IG: @Myperfumeee_`;
             />
           </PopoverContent>
         </Popover>
+        <Select
+          value={apiQuery.status}
+          onValueChange={(status) =>
+            setApiQuery((prev) => ({ ...prev, page: 1, status }))
+          }
+        >
+          <SelectTrigger aria-label="Filter status transaksi" className="w-full md:w-[200px]">
+            <SelectValue placeholder="Filter status" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ALL">Semua status</SelectItem>
+            <SelectItem value="COMPLETED">Selesai</SelectItem>
+            <SelectItem value="CANCELLED">Dibatalkan / Void</SelectItem>
+            <SelectItem value="PENDING">Menunggu</SelectItem>
+          </SelectContent>
+        </Select>
         <Button onClick={handleFilterApply}>Terapkan Filter</Button>
         <Button variant="outline" onClick={handleExport} className="ml-auto">
           <Download className="mr-2 h-4 w-4" /> Export Excel
@@ -463,7 +510,13 @@ IG: @Myperfumeee_`;
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {transactions.map((tx) => (
+                {transactions.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={9} className="h-24 text-center">
+                      Tidak ada transaksi untuk filter ini.
+                    </TableCell>
+                  </TableRow>
+                ) : transactions.map((tx) => (
                   <TableRow
                     key={tx.id}
                     className={
@@ -475,10 +528,18 @@ IG: @Myperfumeee_`;
                     <TableCell>
                       <Badge
                         variant={
-                          tx.status === "COMPLETED" ? "default" : "destructive"
+                          tx.status === "COMPLETED"
+                            ? "default"
+                            : tx.status === "CANCELLED"
+                              ? "destructive"
+                              : "secondary"
                         }
                       >
-                        {tx.status === "COMPLETED" ? "Sukses" : "Batal"}
+                        {tx.status === "COMPLETED"
+                          ? "Selesai"
+                          : tx.status === "CANCELLED"
+                            ? "Dibatalkan / Void"
+                            : "Menunggu"}
                       </Badge>
                     </TableCell>
 
@@ -568,10 +629,18 @@ IG: @Myperfumeee_`;
                     </div>
                     <Badge
                       variant={
-                        tx.status === "COMPLETED" ? "default" : "destructive"
+                        tx.status === "COMPLETED"
+                          ? "default"
+                          : tx.status === "CANCELLED"
+                            ? "destructive"
+                            : "secondary"
                       }
                     >
-                      {tx.status}
+                      {tx.status === "COMPLETED"
+                        ? "Selesai"
+                        : tx.status === "CANCELLED"
+                          ? "Dibatalkan / Void"
+                          : "Menunggu"}
                     </Badge>
                   </div>
                 </CardHeader>

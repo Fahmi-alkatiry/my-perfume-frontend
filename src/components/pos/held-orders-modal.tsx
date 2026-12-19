@@ -185,6 +185,9 @@ export function HeldOrdersModal({
 }: HeldOrdersModalProps) {
   const [pendingResumeOrder, setPendingResumeOrder] =
     useState<HeldOrder | null>(null);
+  const [pendingDeleteOrder, setPendingDeleteOrder] =
+    useState<HeldOrder | null>(null);
+  const [isClearAllConfirmOpen, setIsClearAllConfirmOpen] = useState(false);
 
   const handleClickResume = (order: HeldOrder) => {
     if (hasActiveCart) {
@@ -205,7 +208,7 @@ export function HeldOrdersModal({
             </DialogTitle>
             <DialogDescription>
               Pilih pesanan yang ingin dilanjutkan ke keranjang kasir. Data
-              tersimpan di penyimpanan browser perangkat ini.
+              tersimpan di database dan dapat dibuka dari perangkat lain.
             </DialogDescription>
           </DialogHeader>
 
@@ -217,7 +220,7 @@ export function HeldOrdersModal({
               </p>
               <p className="text-xs">
                 Klik tombol &quot;Tahan&quot; di keranjang saat pelanggan masih
-                memilih barang.
+              memilih barang.
               </p>
             </div>
           ) : (
@@ -298,7 +301,7 @@ export function HeldOrdersModal({
                           type="button"
                           variant="ghost"
                           size="sm"
-                          onClick={() => onDeleteOrder(order.id)}
+                          onClick={() => setPendingDeleteOrder(order)}
                           className="text-destructive hover:text-destructive hover:bg-destructive/10 h-8 px-2.5 gap-1"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -327,7 +330,7 @@ export function HeldOrdersModal({
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={onClearAll}
+                onClick={() => setIsClearAllConfirmOpen(true)}
                 className="text-destructive hover:text-destructive hover:bg-destructive/10 gap-1.5"
               >
                 <Trash2 className="h-4 w-4" />
@@ -346,6 +349,58 @@ export function HeldOrdersModal({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={!!pendingDeleteOrder}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteOrder(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Hapus pesanan ditahan?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Pesanan <strong>{pendingDeleteOrder?.label}</strong> akan dihapus
+              permanen dan tidak dapat dipulihkan.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Batal</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (pendingDeleteOrder) onDeleteOrder(pendingDeleteOrder.id);
+                setPendingDeleteOrder(null);
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Hapus Pesanan
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={isClearAllConfirmOpen}
+        onOpenChange={setIsClearAllConfirmOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Hapus semua pesanan ditahan?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Semua pesanan ditahan akan dihapus permanen dari database.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Batal</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={onClearAll}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Hapus Semua
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Konfirmasi jika keranjang aktif masih berisi item */}
       <AlertDialog
